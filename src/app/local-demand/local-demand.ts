@@ -168,7 +168,7 @@ export class LocalDemand {
       const key = this.activeHub();
       if (this.buyerOverlays().has(key)) return;
       this.api
-        .getBuyers(this.cityByHub[key])
+        .getBuyers(key)
         .pipe(catchError(() => of<BuyerDto[]>([])))
         .subscribe((buyers) => {
           if (!buyers?.length) return;
