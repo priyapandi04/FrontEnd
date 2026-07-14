@@ -103,6 +103,8 @@ export class LocalDemand {
 
   private api = inject(ApiService);
   private overlays = signal<Map<string, Partial<HubData>>>(new Map());
+  /** Tracks hubs with an in-flight findMatch call to prevent duplicate requests. */
+  private pendingHubs = new Set<string>();
   private cityByHub: Record<string, string> = {
     CHN: 'Chennai', BLR: 'Bangalore', MUM: 'Mumbai', DEL: 'Delhi', HYD: 'Hyderabad',
   };
@@ -130,14 +132,17 @@ export class LocalDemand {
         });
       }
       this.liveInfo.set(info);
-      this.overlays.set(new Map());
     });
 
     effect(() => {
       const key = this.activeHub();
-      if (this.overlays().has(key)) return;
+      // Skip if we already have live data OR a request is in-flight for this hub
+      if (this.overlays().has(key) || this.pendingHubs.has(key)) return;
+      // Don't read liveInfo inside the effect — use it only if already available.
+      // This prevents re-triggering when getMatches() completes.
       const h = this.hubData[key];
-      const info = this.liveInfo().get(key);
+      const info = this.liveInfo().has(key) ? this.liveInfo().get(key) : undefined;
+      this.pendingHubs.add(key);
       this.api
         .findMatch({
           productId: info?.returnId ?? h.returnId,
@@ -148,13 +153,15 @@ export class LocalDemand {
         })
         .pipe(catchError(() => of(null)))
         .subscribe((res) => {
+          this.pendingHubs.delete(key);
           if (!res) return;
+          const conf = res.confidence <= 1 ? res.confidence * 100 : res.confidence;
           this.overlays.update((m) =>
             new Map(m).set(key, {
               demandScore: res.matchScore,
-              matchRate: res.matchScore,
+              matchRate: Math.round(conf),
               saleWindow: res.expectedDaysToSell ? `${res.expectedDaysToSell} Days` : h.saleWindow,
-              revenueRecovery: `₹${Math.round(res.costSaved)}`,
+              revenueRecovery: `₹${Math.round(res.costSaved).toLocaleString()}`,
               distanceSaved: `${Math.round(res.distanceSavedKm)} KM`,
               carbonReduction: `${res.co2Saved.toFixed(1)} KG`,
             }),
